@@ -8,9 +8,9 @@ Interactive file explorer & bilingual guide: **[openpromt.com/harness](https://o
 
 ## Why Overstack
 
-Out-of-the-box coding agents guess unstated requirements silently, burn token quotas on bloated `/init` files, read or stage `.env` secrets, loop on identical failures, spiral in endless review nitpicks, and weaken failing tests to report false green checks.
+Out-of-the-box coding agents guess unstated requirements silently, sprawl across unrelated modules during simple bugfixes, burn token quotas on bloated `/init` files and verbose test logs, read or stage `.env` secrets, loop on identical failures, spiral in false-positive reviews, and weaken failing tests to report false green checks.
 
-**Overstack** is a clean, language-agnostic project skeleton (22 canonical files + pre-synced `.claude/skills/*` mirrors, zero third-party packages, zero installer scripts). Every relative path is already placed where your agent expects it:
+**Overstack** is a lean, battle-tested project skeleton (`22` canonical files + `3` pre-synced `.claude/skills/*` mirrors, zero third-party packages, zero installer scripts). Deterministic operations live in zero-token Python tools (`.harness/`), while `.agents/skills/` holds only real LLM cognitive workflows:
 
 ```text
 my-project/
@@ -23,12 +23,23 @@ my-project/
 │   └── hooks.toml
 ├── .claude/
 │   ├── settings.json
-│   └── skills/
+│   └── skills/{checkpoint,bugfix,cross-review}/SKILL.md
 ├── .agents/
 │   ├── hooks.json
-│   └── skills/
+│   └── skills/{checkpoint,bugfix,cross-review}/SKILL.md
 ├── .harness/
+│   ├── worktree.py
+│   ├── brief.py
+│   ├── changed.py
+│   ├── guard.py
+│   ├── loop.py
+│   ├── stop.py
+│   ├── doctor.py
+│   └── cross_review.py
 └── .githooks/
+    ├── pre-commit
+    ├── pre-push
+    └── test_delta.py
 ```
 
 ---
@@ -39,46 +50,46 @@ my-project/
 |---|---|
 | **1. New project (recommended)** | Click **Use this template** on GitHub (or download & extract `overstack.zip`, rename the folder, initialize Git, and make your first commit), then open the folder in your AI agent. Layers 1 & 2 work immediately without Python. |
 | **2. Existing project** | Copy the files you need from the archive (or copy individual cards at [openpromt.com/harness](https://openpromt.com/harness/)) into your repository root while keeping your existing `.git/` and project rules. |
-| **3. All projects (global profile)** | Copy rules and skills once into your agent's user profile directory (see the global paths table below). |
+| **3. All projects (global profile)** | Copy rules, skills, and tools once into your agent's user profile directory (see the global paths table below). |
 
 ---
 
-## Four Layers
+## Four Layers (`22` Canonical Files)
 
 | Layer | Files | Purpose |
 |---|---|---|
-| **1. Foundation & Sandbox (`7`)** | `AGENTS.md`, `CLAUDE.md`, `.gitignore`, `.codex/config.toml`, `.claude/settings.json`, `opencode.json`, `.agents/skills/worktree/SKILL.md` | 12-line universal `Working agreement` (Zero-Ambiguity upfront questioning, vertical Smart-Zone slicing, minimal surgical code, anti-slop-squatting & app-access rules), `.env` & shell guards across all 4 agents, isolated `.worktrees/<task>` drafts |
-| **2. Memory & Skills (`4`)** | `.agents/skills/{grill-me,checkpoint,agents-diet,skill-template}/SKILL.md` *(mirrored to `.claude/skills/*`)* | On-demand Progressive Disclosure skills (`/grill-me` pre-code interview, `/agents-diet`, `/skill-template`) and off-index `.git/agent-checkpoint.md` Smart-Zone session handoff (`<= 15` lines) |
-| **3. Zero-Token Tools & Hooks (`9`)** | `.harness/{brief,guard,loop,stop}.py`, `.githooks/{pre-commit,pre-push,test_delta.py}`, `.codex/hooks.toml`, `.agents/hooks.json` | Lossless test-log compression, cross-platform `PreToolUse` `.env` / inline-interpreter / Windows PowerShell / `git push` blocker, `PostToolUse` 3x failure loop breaker, `Stop` readiness bridge, expanded secret scanner, branch/tag `pre-push` guard, and AST test-tamper gate at 0 LLM tokens |
-| **4. Independent Read-Only Review (`2`)** | `.harness/cross_review.py`, `.agents/skills/cross-review/SKILL.md` | Dispatches `git diff <base>...HEAD` + acceptance criteria to a **different** installed agent (`Codex`, `Antigravity`, `OpenCode`, or `Claude Code`) strictly in Read-Only mode with anti-nitpick rules, diff-bloat warnings, and a 2-round circuit breaker |
+| **1. Foundation & Sandbox (`6`)** | `AGENTS.md`, `CLAUDE.md`, `.gitignore`, `.codex/config.toml`, `.claude/settings.json`, `opencode.json` | 12-line universal `Working agreement` (Zero-Ambiguity upfront questioning, vertical slicing with `.git/agent-checkpoint.md` relay, `.worktrees/<task>` isolation, consent gates & AuthZ/RLS rules) plus `.env` and destructive-shell blocks across all 4 agents |
+| **2. Memory & Role Skills (`2`)** | `.agents/skills/{checkpoint,bugfix}/SKILL.md` *(mirrored to `.claude/skills/*`)* | Off-index `.git/agent-checkpoint.md` session relay (`<= 15` lines with post-goal cleanup) and surgical `/bugfix` mode (reproduce first, `1–3` root-cause files, strict diff budget, dirty-tree preservation) |
+| **3. Zero-Token Tools & Hooks (`12`)** | `.harness/{worktree,brief,changed,guard,loop,stop,doctor}.py`, `.githooks/{pre-commit,pre-push,test_delta.py}`, `.codex/hooks.toml`, `.agents/hooks.json` | Deterministic `.worktrees/<task>` CLI (`worktree.py`), lossless test-log folding (`brief.py`), incremental changed-file lint/format (`changed.py`), `PreToolUse` `.env` / PowerShell / `git push` guard (`guard.py`), `PostToolUse` 3x loop breaker (`loop.py`), `Stop` readiness & diff-budget gate (`stop.py`), 0.5s health diagnostic (`doctor.py`), secret scanner (`pre-commit`), branch/tag protection (`pre-push`), and AST test-tamper gate (`test_delta.py`) |
+| **4. Independent Read-Only Review (`2`)** | `.harness/cross_review.py`, `.agents/skills/cross-review/SKILL.md` *(mirrored to `.claude/skills/*`)* | Routes line-numbered hunks (`142 +|code`, lockfiles filtered) + acceptance criteria to a **different** installed agent (`Codex`, `Antigravity`, `OpenCode`, or `Claude Code`) strictly in Read-Only mode with `Repo-Verify` false-positive elimination, `[blocker]`/`[high]` gating, and a 2-round `CIRCUIT_BREAKER` |
 
-> **Optional Layers 3–4 activation (requires Python 3.10+):** Git intentionally never auto-enables hooks from cloned repositories. When you reach Layers 3–4, point local Git hooks to `.githooks` (`git config core.hooksPath .githooks`), and for `OpenAI Codex` append `.codex/hooks.toml` into `.codex/config.toml`. `Google Antigravity` picks up `.agents/hooks.json` automatically on Windows, macOS, and Linux.
+> **Layers 3–4 activation (requires Python 3.10+):** Enable local Git hooks with `git config core.hooksPath .githooks`, and for `OpenAI Codex` append `.codex/hooks.toml` into `.codex/config.toml`. `Google Antigravity` picks up `.agents/hooks.json` automatically on Windows, macOS, and Linux. Run `python3 .harness/doctor.py` anytime to verify your setup in under a second.
 
 ---
 
 ## Global Profile Paths (Optional)
 
-| Agent | Global Rules & Config | Global Hooks & Skills |
+| Agent | Global Rules & Config | Global Hooks, Skills & Tools |
 |---|---|---|
 | **OpenAI Codex** | `~/.codex/AGENTS.md`, `~/.codex/config.toml` | `~/.codex/skills/*`, `~/.harness/*` |
 | **Google Antigravity** | `~/.gemini/GEMINI.md` | `~/.gemini/config/hooks.json`, `~/.gemini/config/skills/*`, `~/.harness/*` |
 | **OpenCode** | `~/.config/opencode/AGENTS.md`, `~/.config/opencode/opencode.json` | `~/.config/opencode/skills/*`, `~/.harness/*` |
-| **Claude Code** | `~/.claude/CLAUDE.md`, `~/.claude/settings.json` | `~/.claude/skills/*` |
+| **Claude Code** | `~/.claude/CLAUDE.md`, `~/.claude/settings.json` | `~/.claude/skills/*`, `~/.harness/*` |
 
 ---
 
 <details>
-<summary><b>🇷🇺 Документация на русском — готовый шаблон для старта любого проекта</b></summary>
+<summary><b>🇷🇺 Документация на русском — полный боевой харнес для старта любого проекта</b></summary>
 
 ### Что такое Overstack
 
-**Overstack** — универсальная стартовая папка-заготовка и 4-слойный харнес для разработки с ИИ-агентами (`OpenAI Codex`, `Google Antigravity`, `OpenCode` и `Claude Code`) без привязки к языку программирования, без внешних зависимостей и без установочных скриптов. Все шаблоны инструкций написаны на компактном английском языке (экономия около **45% BPE-токенов** на каждом шаге агента), при этом общаться с агентом в чате можно по-русски.
+**Overstack** — универсальная стартовая папка-заготовка и 4-слойный харнес для разработки с ИИ-агентами (`OpenAI Codex`, `Google Antigravity`, `OpenCode` и `Claude Code`) без привязки к языку программирования, без внешних зависимостей и без установочных скриптов (`22` канонических файла + `3` зеркала `.claude/skills/*`). Все шаблоны написаны на компактном английском языке (экономия около **45% BPE-токенов** на каждом шаге агента), при этом общаться с агентом в чате можно по-русски.
 
 Интерактивная витрина с раскрытием и копированием каждого файла в 1 клик: **[openpromt.com/harness](https://openpromt.com/harness/)**.
 
-- **Новый проект (основной способ):** нажмите **Use this template** на GitHub или скачайте и распакуйте `overstack.zip`, назовите папку под свой проект и откройте её в агенте (при распаковке из `.zip` инициализируйте локальный Git и сделайте первый коммит). Слои 1 и 2 (включая правило исключения неопределённости до кода, скилл интервью `/grill-me` и готовые копии скиллов в `.claude/skills/*`) работают сразу и не требуют Python.
+- **Новый проект (основной способ):** нажмите **Use this template** на GitHub или скачайте и распакуйте `overstack.zip`, назовите папку под свой проект и откройте её в агенте (при распаковке из `.zip` инициализируйте локальный Git и сделайте первый коммит). Слои 1 и 2 работают сразу и не требуют Python.
 - **Существующий проект:** скопируйте нужные файлы из шаблона или с витрины [openpromt.com/harness](https://openpromt.com/harness/) в корень своего репозитория, не затрагивая свой `.git/`.
-- **Старшие слои (Python 3.10+):** в `Google Antigravity` хуки `.agents/hooks.json` работают на Windows 11, macOS и Linux сразу (`python3 || python`); для локального Git-хука (`pre-commit` + `pre-push`) укажите `git config core.hooksPath .githooks`, а для `Codex` добавьте таблицы из `.codex/hooks.toml` в `.codex/config.toml`.
+- **Инструменты, хуки за 0 токенов и кросс-ревью (Python 3.10+):** подключите локальные Git-хуки (`git config core.hooksPath .githooks`), для `Codex` добавьте таблицы из `.codex/hooks.toml` в `.codex/config.toml` (в `Google Antigravity` `.agents/hooks.json` подхватывается сразу на Windows 11, macOS и Linux) и проверьте готовность одной командой `python3 .harness/doctor.py`.
 
 </details>
 

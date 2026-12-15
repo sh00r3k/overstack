@@ -9,20 +9,20 @@ Never let the same agent session grade its own non-trivial diff without an indep
 
 ## Pre-Check
 
-1. Confirm all local tests and linters pass first (`python3 .harness/brief.py pytest -q` or `npm test`).
+1. Confirm local tests and linters pass first (`python3 .harness/brief.py pytest -q` or `npm test`).
 2. Inspect branch state and diff scope:
    - `git status --short --branch`
    - `git diff --stat <base>...HEAD`
 
 ## Procedure
 
-1. Select the project runner or the global `~/.harness/cross_review.py` and preview the route offline.
+1. Select the project runner or global `~/.harness/cross_review.py` and preview routing offline:
    - `runner=.harness/cross_review.py; [ -f "$runner" ] || runner="$HOME/.harness/cross_review.py"`
    - `python3 "$runner" --base "<base>" --criteria "<acceptance criteria>" --dry-run`
-   - Confirm `author=<current> -> reviewer=<different>` and that `<base>...HEAD` covers all intended files.
+   - Confirm `author=<current> -> reviewer=<different>` and line-numbered hunks cover all intended code files.
 2. Execute the independent Read-Only review via the second agent CLI (`Codex --sandbox read-only`, `Antigravity`, `OpenCode --agent plan`, or `Claude Code --restricted --permission-mode plan`):
    - `python3 "$runner" --base "<base>" --criteria "<acceptance criteria>"`
 3. Handle the verdict deterministically:
-   - `VERDICT: APPROVE` (exit code `0`): include the reviewer route and verdict in your handoff report.
-   - `VERDICT: REQUEST_CHANGES` (exit code `1`): fix every cited `file:line` runtime/spec defect, re-run tests, and repeat step 2.
+   - `VERDICT: APPROVE` (exit code `0`): report the reviewer route and verdict in your handoff.
+   - `VERDICT: REQUEST_CHANGES` (exit code `1`): fix every cited `[blocker]` / `[high]` `file:line` defect, re-run tests, and repeat step 2.
    - `CIRCUIT_BREAKER` (exit code `2`): after 2 consecutive `REQUEST_CHANGES` rounds, stop looping immediately and escalate to human review.

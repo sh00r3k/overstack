@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
 """Cross-platform independent Read-Only AI code review runner (Layer 4).
 
-Collects acceptance criteria and `git diff <base>...HEAD`, routes the audit to
-a DIFFERENT installed coding agent (Codex in `--sandbox read-only`, Antigravity,
-OpenCode in `--agent plan`, or Claude Code in `--restricted --permission-mode plan`)
-strictly in Read-Only mode, enforces a deterministic verdict (`VERDICT: APPROVE`
-or `VERDICT: REQUEST_CHANGES` with exact `file:line` citations), and trips a
-2-round circuit breaker to prevent toxic infinite review loops.
-
-Supports `--dry-run` for offline verification of prompt assembly and routing
-without invoking external CLIs or paid LLM APIs.
+Collects acceptance criteria and `git diff <base>...HEAD`, filters lockfiles and
+binary noise, annotates hunks with exact new-file line numbers (`142 +|code`),
+routes the audit to a DIFFERENT installed coding agent (Codex `--sandbox read-only`,
+Antigravity, OpenCode `--agent plan`, or Claude Code `--restricted --permission-mode plan`)
+strictly in Read-Only mode with Repo-Verify anti-false-positive rules, enforces a
+deterministic verdict (`VERDICT: APPROVE` or `VERDICT: REQUEST_CHANGES` on
+confirmed blocker/high defects), and trips a 2-round circuit breaker.
 """
 from __future__ import annotations
 
@@ -18,12 +16,19 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 
 VALID_AGENTS = ("codex", "antigravity", "opencode", "claude")
 VERDICTS = {"VERDICT: APPROVE", "VERDICT: REQUEST_CHANGES"}
+HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+NOISE_PATH_RE = re.compile(
+    r"(^|/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|"
+    r"Cargo\.lock|poetry\.lock|uv\.lock|go\.sum|packages\.lock\.json)$"
+    r"|(^|/)__snapshots__/|\.snap$"
+)
 
 
 def run_git(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
@@ -73,7 +78,16 @@ def detect_author() -> str:
         return "claude"
     if os.environ.get("CODEX_SANDBOX") or os.environ.get("CODEX_THREAD_ID"):
         return "codex"
-    if os.environ.get("ANTIGRAVITY_CLI") or os.environ.get("GEMINI_CLI"):
+    if any(
+        os.environ.get(k)
+        for k in (
+            "ANTIGRAVITY_AGENT",
+            "ANTIGRAVITY_CONVERSATION_ID",
+            "ANTIGRAVITY_LS_ADDRESS",
+            "ANTIGRAVITY_CLI",
+            "GEMINI_CLI",
+        )
+    ):
         return "antigravity"
     if os.environ.get("OPENCODE") or os.environ.get("OPENCODE_SESSION"):
         return "opencode"
@@ -92,8 +106,13 @@ def resolve_reviewer_command(agent: str) -> tuple[list[str], bool]:
         cmd = ["opencode", "run", "--agent", "plan", "--archived"]
     elif agent == "claude":
         cmd = [
-            "claude", "-p", "--restricted", "--permission-mode", "plan",
-            "--no-session-persistence", "--disable-slash-commands",
+            "claude",
+            "-p",
+            "--restricted",
+            "--permission-mode",
+            "plan",
+            "--no-session-persistence",
+            "--disable-slash-commands",
         ]
     else:
         raise ValueError(f"Unsupported agent: {agent}")
@@ -168,35 +187,115 @@ def load_criteria(cwd: Path, inline: str, criteria_file: str) -> str:
         if cp_path.exists():
             return cp_path.read_text(encoding="utf-8").strip()
 
-    return "Verify correctness, reachable failure modes, security/access boundaries (.env, secrets, auth/RLS), and test integrity across all changed lines."
+    return "Verify correctness, trust & AuthZ/RLS boundaries, migration/contract safety, data integrity, and test coverage across all changed lines."
+
+
+def format_diff_with_line_numbers(raw_diff: str) -> tuple[str, list[str]]:
+    """Filter lockfile/binary noise and add new-file line numbers (`142 +|code`).
+
+    Models miscount line numbers in raw unified hunks and misread `+++` inside added lines.
+    Preserves synthetic non-unified diff text verbatim for minimal CLI stubs.
+    """
+    if "diff --git " not in raw_diff:
+        return raw_diff, []
+
+    blocks: list[str] = []
+    skipped: list[str] = []
+    cur_path = ""
+    cur_binary = False
+    cur_header: list[str] = []
+    cur_hunks: list[list[str]] = []
+    active_hunk: list[str] | None = None
+
+    def flush() -> None:
+        if not cur_path:
+            return
+        if cur_binary or NOISE_PATH_RE.search(cur_path):
+            skipped.append(cur_path)
+            return
+        rendered = [f"=== {cur_path} ===", *[h for h in cur_header if not h.startswith(("index ", "--- ", "+++ "))]]
+        for hunk in cur_hunks:
+            match = HUNK_RE.match(hunk[0])
+            line_no = int(match.group(1)) if match else 0
+            rendered.append(hunk[0].rstrip("\r"))
+            for raw in hunk[1:]:
+                line = raw.rstrip("\r")
+                if line.startswith("+"):
+                    rendered.append(f"{line_no:>5} +|{line[1:]}")
+                    line_no += 1
+                elif line.startswith("-"):
+                    rendered.append(f"      -|{line[1:]}")
+                elif line.startswith(" "):
+                    rendered.append(f"{line_no:>5}  |{line[1:]}")
+                    line_no += 1
+                else:
+                    rendered.append(line)
+        blocks.append("\n".join(rendered))
+
+    for line in raw_diff.splitlines():
+        if line.startswith("diff --git "):
+            flush()
+            m = re.match(r"diff --git a/(.+?) b/(.+)$", line)
+            cur_path = m.group(2) if m else line[11:]
+            cur_binary = False
+            cur_header = []
+            cur_hunks = []
+            active_hunk = None
+        elif not cur_path:
+            continue
+        elif line.startswith("@@ "):
+            active_hunk = [line]
+            cur_hunks.append(active_hunk)
+        elif active_hunk is not None:
+            active_hunk.append(line)
+        else:
+            if line.startswith("rename to "):
+                cur_path = line[10:]
+            elif line.startswith("+++ b/"):
+                cur_path = line[6:]
+            elif line.startswith("Binary files ") or line == "GIT binary patch":
+                cur_binary = True
+            cur_header.append(line)
+    flush()
+
+    if not blocks and skipped:
+        return f"(Only generated/lock/binary files changed: {', '.join(skipped)})\n", skipped
+    return ("\n\n".join(blocks) + "\n" if blocks else raw_diff), skipped
 
 
 def collect_diff(cwd: Path, base_ref: str, max_chars: int) -> tuple[str, str, str, int]:
     range_spec = f"{base_ref}...HEAD"
     stat = run_git(["diff", "--stat", "--no-color", range_spec], cwd).stdout.strip()
-    diff = run_git(["diff", "--no-color", range_spec], cwd).stdout
+    raw_diff = run_git(["diff", "--no-color", range_spec], cwd).stdout
     numstat = run_git(["diff", "--numstat", "--no-color", range_spec], cwd).stdout
 
-    if not diff.strip():
+    if not raw_diff.strip():
         wt_stat = run_git(["diff", "--stat", "--no-color", "HEAD"], cwd).stdout.strip()
         wt_diff = run_git(["diff", "--no-color", "HEAD"], cwd).stdout
         wt_numstat = run_git(["diff", "--numstat", "--no-color", "HEAD"], cwd).stdout
         if wt_diff.strip():
             range_spec = "HEAD (working-tree)"
             stat = wt_stat
-            diff = wt_diff
+            raw_diff = wt_diff
             numstat = wt_numstat
 
     changed_lines = 0
     for row in numstat.splitlines():
         cols = row.split("\t")
-        if len(cols) >= 2:
+        if len(cols) >= 3 and not NOISE_PATH_RE.search(cols[2]):
             changed_lines += (int(cols[0]) if cols[0].isdigit() else 0) + (int(cols[1]) if cols[1].isdigit() else 0)
 
-    if len(diff) > max_chars:
-        omitted = len(diff) - max_chars
-        diff = diff[:max_chars] + f"\n... [diff truncated by {omitted} chars; inspect files directly in read-only mode] ...\n"
-    return range_spec, stat, diff, changed_lines
+    formatted, skipped = format_diff_with_line_numbers(raw_diff)
+    if skipped:
+        stat = (stat + "\n" if stat else "") + f"Skipped generated/lock/binary files: {', '.join(skipped)}"
+
+    if len(formatted) > max_chars:
+        omitted = len(formatted) - max_chars
+        formatted = (
+            formatted[:max_chars]
+            + f"\n... [diff truncated by {omitted} chars; inspect remaining files directly in read-only mode] ...\n"
+        )
+    return range_spec, stat, formatted, changed_lines
 
 
 def review_state_file(cwd: Path) -> tuple[Path | None, str]:
@@ -242,12 +341,19 @@ def write_round_streak(state_path: Path | None, key: str, streak: int) -> None:
 
 def build_prompt(author: str, reviewer: str, range_spec: str, stat: str, criteria: str, diff: str) -> str:
     return (
-        f"You are an independent Read-Only code reviewer ({reviewer}) auditing changes authored by {author}.\n"
+        f"You are an independent Read-Only senior code reviewer ({reviewer}) auditing changes authored by {author}.\n"
         "STRICT RULES:\n"
-        "1. Operate strictly in READ-ONLY mode. Do NOT edit, create, delete, or stage any files.\n"
-        "2. Check every changed hunk against the Acceptance Criteria, reachable failure modes, security/access boundaries (.env, secrets, auth/RLS), and test integrity.\n"
-        "3. Report concrete, reachable runtime defects or spec violations only. Ignore style nitpicks, hypothetical unreachable edge cases, and out-of-scope refactors; never demand speculative abstractions. Cite exact `file:line` locations.\n"
-        "4. End your response with EXACTLY one verdict line:\n"
+        "1. READ-ONLY: Do NOT edit, create, delete, or stage any files.\n"
+        "2. LINE-NUMBERED HUNKS: Each hunk line has `<new_line> +|<code_line>`, `      -|<removed>`, or `<new_line>  |<context>`. Everything after the first `|` is literal file content. Cite exact `file:line` using the left-column number.\n"
+        "3. REPO-VERIFY BEFORE REPORTING: The diff shows changed hunks only — never complain that something is 'not shown in the diff'. Before claiming a missing auth check, null guard, validation, or broken caller, inspect surrounding files, callers, middleware, and global configs in the repository to check if protection already exists. Code comments ('// safe', '# checked') are NOT evidence — only executable code or config counts.\n"
+        "4. PRODUCTION DEFECT CHECKLIST:\n"
+        "   - Trust boundary: unvalidated client IDs, roles, statuses, amounts, or restricted fields.\n"
+        "   - Access control & ownership (AuthZ / IDOR / RLS): missing role or resource-ownership checks allowing cross-user/tenant read or write.\n"
+        "   - Live-traffic migrations: NOT NULL without default, dropping/renaming active columns/tables, long locks, or data loss while old app code still serves traffic.\n"
+        "   - Contract compatibility: removed/renamed API fields or routes, changed response types or status codes.\n"
+        "   - Data loss, concurrency & runtime safety: unconditional deletes/overwrites, multi-step writes outside a transaction, parallel request races, unhandled nulls/exceptions, injections, or exposed .env/secrets.\n"
+        "5. SEVERITY & BLOCKING THRESHOLD: Classify defects as [blocker], [high], [medium], or [low] (when in doubt, pick lower). For each finding report `[severity] file:line — claim` and `failure_scenario` (concrete input/request -> broken outcome). Ignore style, naming, formatting, docs, hypothetical performance, speculative abstractions, and 'add more logging/tests'. Issue `VERDICT: REQUEST_CHANGES` ONLY for confirmed [blocker] or [high] defects reachable in normal operation; otherwise issue `VERDICT: APPROVE`.\n"
+        "6. End your response with EXACTLY one final verdict line:\n"
         "   VERDICT: APPROVE\n"
         "   or\n"
         "   VERDICT: REQUEST_CHANGES\n\n"
@@ -300,7 +406,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[cross-review] Error: {exc}", file=sys.stderr)
         return 2
 
-    range_spec, stat, diff, changed_lines = collect_diff(cwd, base_ref, max_chars=max(2000, args.max_diff_chars))
+    via_stdin = reviewer in {"codex", "claude"}
+    effective_max = max(2000, args.max_diff_chars)
+    if os.name == "nt" and not via_stdin:
+        effective_max = min(effective_max, 20000)
+
+    range_spec, stat, diff, changed_lines = collect_diff(cwd, base_ref, max_chars=effective_max)
     prompt = build_prompt(author, reviewer, range_spec, stat, criteria, diff)
 
     if args.max_changed_lines > 0 and changed_lines > args.max_changed_lines:
@@ -309,7 +420,6 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
 
-    via_stdin = reviewer in {"codex", "claude"}
     if args.dry_run:
         availability = "installed" if installed else "simulated-offline"
         print("[cross-review] mode=dry-run")
@@ -374,7 +484,6 @@ def main(argv: list[str] | None = None) -> int:
         print("VERDICT: REQUEST_CHANGES")
         return 2
 
-    # Codex may echo the prompt (including both example verdicts) on stderr.
     if proc.stderr:
         print(proc.stderr, file=sys.stderr, end="")
     lines = [line for line in proc.stdout.splitlines() if line.strip()]
