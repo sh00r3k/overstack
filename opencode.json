@@ -28,7 +28,10 @@
       "ruff check*": "allow",
       "git push*": "deny",
       "git reset --hard*": "deny",
-      "rm -rf *": "deny"
+      "rm -rf *": "deny",
+      "*.env": "deny",
+      "*.env.*": "deny",
+      "*.env.example*": "allow"
     }
   }
 }

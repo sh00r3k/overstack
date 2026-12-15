@@ -1,4 +1,4 @@
-# Codex CLI 0.177.3: append these tables to .codex/config.toml.
+# Codex CLI 0.177+: append these tables to .codex/config.toml (on Windows replace python3 with python).
 [[hooks.PreToolUse]]
 matcher = "^(Bash|apply_patch)$"
 [[hooks.PreToolUse.hooks]]
