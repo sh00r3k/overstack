@@ -1,0 +1,20 @@
+# Codex CLI 0.177.3: append these tables to .codex/config.toml.
+[[hooks.PreToolUse]]
+matcher = "^(Bash|apply_patch)$"
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "python3 -ISB .harness/guard.py"
+timeout = 2
+
+[[hooks.PostToolUse]]
+matcher = "^(Bash|apply_patch)$"
+[[hooks.PostToolUse.hooks]]
+type = "command"
+command = "python3 -ISB .harness/loop.py"
+timeout = 2
+
+[[hooks.Stop]]
+[[hooks.Stop.hooks]]
+type = "command"
+command = "python3 -ISB .harness/stop.py"
+timeout = 10

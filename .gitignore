@@ -1,0 +1,7 @@
+# Local secrets — never track in Git
+.env
+.env.*
+!.env.example
+
+# Isolated agent draft worktrees
+.worktrees/
