@@ -1,0 +1,25 @@
+#!/usr/bin/env sh
+set -eu
+
+ZERO="0000000000000000000000000000000000000000"
+
+while read -r local_ref new_sha remote_ref old_sha; do
+    case "$remote_ref" in
+        refs/heads/main|refs/heads/master|refs/heads/release|refs/heads/release/*)
+            if [ "$new_sha" = "$ZERO" ]; then
+                printf '[pre-push] BLOCKED: refusing to delete protected branch %s\n' "$remote_ref" >&2
+                exit 1
+            fi
+            if [ "$old_sha" != "$ZERO" ] && ! git merge-base --is-ancestor "$old_sha" "$new_sha"; then
+                printf '[pre-push] BLOCKED: non-fast-forward rewrite of %s\n' "$remote_ref" >&2
+                exit 1
+            fi
+            ;;
+        refs/tags/*)
+            if [ "$old_sha" != "$ZERO" ] && [ "$old_sha" != "$new_sha" ]; then
+                printf '[pre-push] BLOCKED: refusing to overwrite existing tag %s\n' "$remote_ref" >&2
+                exit 1
+            fi
+            ;;
+    esac
+done

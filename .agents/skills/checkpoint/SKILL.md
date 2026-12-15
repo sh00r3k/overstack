@@ -1,11 +1,11 @@
 ---
 name: checkpoint
-description: Save or resume a compact <=15-line session handoff in the Git-local checkpoint file before /clear, context reset, or switching coding agents.
+description: Save or resume a compact <=15-line session handoff in the Git-local checkpoint file before /clear, Smart Zone (~140k-token) split, or switching coding agents.
 ---
 
 # Off-Index Session Relay
 
-Keep session state outside the Git index so handoffs never pollute `git status`, commits, or pull requests.
+Keep session state outside the Git index so handoffs never pollute `git status`, commits, or pull requests. Slice multi-step work into vertical slices and trigger a checkpoint + fresh session (`/clear`) before crossing the `~140k`-token Smart Zone instead of relying on degraded auto-compaction.
 
 ## Save Checkpoint (before `/clear` or session end)
 

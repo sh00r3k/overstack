@@ -3,9 +3,10 @@
 
 Collects acceptance criteria and `git diff <base>...HEAD`, routes the audit to
 a DIFFERENT installed coding agent (Codex in `--sandbox read-only`, Antigravity,
-or OpenCode in `--agent plan`) strictly in Read-Only mode, and enforces a
-deterministic verdict (`VERDICT: APPROVE` or `VERDICT: REQUEST_CHANGES` with
-exact `file:line` citations).
+OpenCode in `--agent plan`, or Claude Code in `--restricted --permission-mode plan`)
+strictly in Read-Only mode, enforces a deterministic verdict (`VERDICT: APPROVE`
+or `VERDICT: REQUEST_CHANGES` with exact `file:line` citations), and trips a
+2-round circuit breaker to prevent toxic infinite review loops.
 
 Supports `--dry-run` for offline verification of prompt assembly and routing
 without invoking external CLIs or paid LLM APIs.
@@ -14,13 +15,14 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 
-VALID_AGENTS = ("codex", "antigravity", "opencode")
+VALID_AGENTS = ("codex", "antigravity", "opencode", "claude")
 VERDICTS = {"VERDICT: APPROVE", "VERDICT: REQUEST_CHANGES"}
 
 
@@ -67,6 +69,8 @@ def fingerprint(repo_root: Path) -> bytes:
 
 
 def detect_author() -> str:
+    if os.environ.get("CLAUDECODE") or os.environ.get("CLAUDE_CODE_ENTRYPOINT"):
+        return "claude"
     if os.environ.get("CODEX_SANDBOX") or os.environ.get("CODEX_THREAD_ID"):
         return "codex"
     if os.environ.get("ANTIGRAVITY_CLI") or os.environ.get("GEMINI_CLI"):
@@ -86,6 +90,11 @@ def resolve_reviewer_command(agent: str) -> tuple[list[str], bool]:
             cmd = ["agy", "--mode", "plan", "--sandbox", "--disable-slash-commands", "-p"]
     elif agent == "opencode":
         cmd = ["opencode", "run", "--agent", "plan", "--archived"]
+    elif agent == "claude":
+        cmd = [
+            "claude", "-p", "--restricted", "--permission-mode", "plan",
+            "--no-session-persistence", "--disable-slash-commands",
+        ]
     else:
         raise ValueError(f"Unsupported agent: {agent}")
     binary = shutil.which(cmd[0])
@@ -159,26 +168,76 @@ def load_criteria(cwd: Path, inline: str, criteria_file: str) -> str:
         if cp_path.exists():
             return cp_path.read_text(encoding="utf-8").strip()
 
-    return "Verify correctness, edge cases, security boundaries (.env / secrets), and test integrity across all changed lines."
+    return "Verify correctness, reachable failure modes, security/access boundaries (.env, secrets, auth/RLS), and test integrity across all changed lines."
 
 
-def collect_diff(cwd: Path, base_ref: str, max_chars: int) -> tuple[str, str, str]:
+def collect_diff(cwd: Path, base_ref: str, max_chars: int) -> tuple[str, str, str, int]:
     range_spec = f"{base_ref}...HEAD"
     stat = run_git(["diff", "--stat", "--no-color", range_spec], cwd).stdout.strip()
     diff = run_git(["diff", "--no-color", range_spec], cwd).stdout
+    numstat = run_git(["diff", "--numstat", "--no-color", range_spec], cwd).stdout
 
     if not diff.strip():
         wt_stat = run_git(["diff", "--stat", "--no-color", "HEAD"], cwd).stdout.strip()
         wt_diff = run_git(["diff", "--no-color", "HEAD"], cwd).stdout
+        wt_numstat = run_git(["diff", "--numstat", "--no-color", "HEAD"], cwd).stdout
         if wt_diff.strip():
             range_spec = "HEAD (working-tree)"
             stat = wt_stat
             diff = wt_diff
+            numstat = wt_numstat
+
+    changed_lines = 0
+    for row in numstat.splitlines():
+        cols = row.split("\t")
+        if len(cols) >= 2:
+            changed_lines += (int(cols[0]) if cols[0].isdigit() else 0) + (int(cols[1]) if cols[1].isdigit() else 0)
 
     if len(diff) > max_chars:
         omitted = len(diff) - max_chars
         diff = diff[:max_chars] + f"\n... [diff truncated by {omitted} chars; inspect files directly in read-only mode] ...\n"
-    return range_spec, stat, diff
+    return range_spec, stat, diff, changed_lines
+
+
+def review_state_file(cwd: Path) -> tuple[Path | None, str]:
+    res = run_git(["rev-parse", "--git-path", "harness-review-state.json"], cwd)
+    if res.returncode != 0 or not res.stdout.strip():
+        return None, ""
+    raw = Path(res.stdout.strip())
+    path = raw if raw.is_absolute() else (cwd / raw)
+    if not path.parent.is_dir():
+        return None, ""
+    branch = run_git(["branch", "--show-current"], cwd).stdout.strip() or "HEAD"
+    return path, branch
+
+
+def read_round_streak(state_path: Path | None, key: str) -> int:
+    if state_path is None or not state_path.is_file():
+        return 0
+    try:
+        data = json.loads(state_path.read_text(encoding="utf-8"))
+        val = data.get(key, 0) if isinstance(data, dict) else 0
+        return val if isinstance(val, int) and val >= 0 else 0
+    except (OSError, ValueError):
+        return 0
+
+
+def write_round_streak(state_path: Path | None, key: str, streak: int) -> None:
+    if state_path is None:
+        return
+    try:
+        data: dict[str, int] = {}
+        if state_path.is_file():
+            loaded = json.loads(state_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                data = {str(k): int(v) for k, v in loaded.items() if isinstance(v, int)}
+        if streak <= 0:
+            data.pop(key, None)
+        else:
+            data[key] = streak
+        state_path.write_text(json.dumps(data), encoding="utf-8")
+    except (OSError, ValueError):
+        pass
 
 
 def build_prompt(author: str, reviewer: str, range_spec: str, stat: str, criteria: str, diff: str) -> str:
@@ -186,8 +245,8 @@ def build_prompt(author: str, reviewer: str, range_spec: str, stat: str, criteri
         f"You are an independent Read-Only code reviewer ({reviewer}) auditing changes authored by {author}.\n"
         "STRICT RULES:\n"
         "1. Operate strictly in READ-ONLY mode. Do NOT edit, create, delete, or stage any files.\n"
-        "2. Check every changed hunk against the Acceptance Criteria, edge cases, security boundaries (.env/secrets), and test integrity.\n"
-        "3. Report concrete defects only. Cite exact `file:line` locations and explain the failure mode.\n"
+        "2. Check every changed hunk against the Acceptance Criteria, reachable failure modes, security/access boundaries (.env, secrets, auth/RLS), and test integrity.\n"
+        "3. Report concrete, reachable runtime defects or spec violations only. Ignore style nitpicks, hypothetical unreachable edge cases, and out-of-scope refactors; never demand speculative abstractions. Cite exact `file:line` locations.\n"
         "4. End your response with EXACTLY one verdict line:\n"
         "   VERDICT: APPROVE\n"
         "   or\n"
@@ -210,6 +269,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--criteria", default="", help="Inline acceptance criteria text.")
     parser.add_argument("--criteria-file", default="", help="Path to Markdown/text file with acceptance criteria.")
     parser.add_argument("--max-diff-chars", type=int, default=48000, help="Maximum diff characters embedded in prompt.")
+    parser.add_argument("--max-rounds", type=int, default=2, help="Max consecutive REQUEST_CHANGES rounds before circuit breaker trips (0 disables).")
+    parser.add_argument("--max-changed-lines", type=int, default=1500, help="Warn when diff exceeds this many changed lines (0 disables).")
+    parser.add_argument("--reset-rounds", action="store_true", help="Reset the review circuit-breaker counter and exit.")
     parser.add_argument("--timeout", type=int, default=180, help="Reviewer subprocess timeout in seconds.")
     parser.add_argument("--dry-run", action="store_true", help="Assemble prompt and route offline without calling external APIs.")
     args = parser.parse_args(argv)
@@ -221,6 +283,15 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     repo_root = Path(check_repo.stdout.removesuffix("\n")).resolve()
+    base_ref = resolve_base_ref(cwd, args.base)
+    state_path, head_branch = review_state_file(cwd)
+    scope_key = f"{base_ref}:{head_branch}"
+
+    if args.reset_rounds:
+        write_round_streak(state_path, scope_key, 0)
+        print("[cross-review] Review round counter reset.")
+        return 0
+
     author = detect_author() if args.author == "auto" else args.author
     try:
         reviewer, cmd, installed = select_reviewer(author, args.reviewer, dry_run=args.dry_run)
@@ -229,11 +300,16 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[cross-review] Error: {exc}", file=sys.stderr)
         return 2
 
-    base_ref = resolve_base_ref(cwd, args.base)
-    range_spec, stat, diff = collect_diff(cwd, base_ref, max_chars=max(2000, args.max_diff_chars))
+    range_spec, stat, diff, changed_lines = collect_diff(cwd, base_ref, max_chars=max(2000, args.max_diff_chars))
     prompt = build_prompt(author, reviewer, range_spec, stat, criteria, diff)
 
-    via_stdin = reviewer == "codex"
+    if args.max_changed_lines > 0 and changed_lines > args.max_changed_lines:
+        print(
+            f"[cross-review] BLOAT_WARNING: diff touches {changed_lines} lines (> {args.max_changed_lines}); consider slicing into smaller vertical PRs.",
+            file=sys.stderr,
+        )
+
+    via_stdin = reviewer in {"codex", "claude"}
     if args.dry_run:
         availability = "installed" if installed else "simulated-offline"
         print("[cross-review] mode=dry-run")
@@ -250,6 +326,15 @@ def main(argv: list[str] | None = None) -> int:
 
     if not diff.strip():
         print(f"[cross-review] Error: empty diff for range {range_spec}; nothing to review.", file=sys.stderr)
+        return 2
+
+    streak = read_round_streak(state_path, scope_key)
+    if args.max_rounds > 0 and streak >= args.max_rounds:
+        print(
+            f"[cross-review] CIRCUIT_BREAKER: {streak} consecutive REQUEST_CHANGES rounds reached for {scope_key}; stop looping and escalate to human review.",
+            file=sys.stderr,
+        )
+        print("VERDICT: REQUEST_CHANGES")
         return 2
 
     try:
@@ -299,8 +384,10 @@ def main(argv: list[str] | None = None) -> int:
         print("[cross-review] Reviewer failed or did not provide an unambiguous final verdict.", file=sys.stderr)
         print("VERDICT: REQUEST_CHANGES")
         return 1
+    approved = lines[-1] == "VERDICT: APPROVE"
+    write_round_streak(state_path, scope_key, 0 if approved else streak + 1)
     print(proc.stdout.rstrip())
-    return 0 if lines[-1] == "VERDICT: APPROVE" else 1
+    return 0 if approved else 1
 
 
 if __name__ == "__main__":

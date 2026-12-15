@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PreToolUse guard for Codex, Antigravity and direct --command / --path checks."""
+"""PreToolUse guard for Codex, Antigravity, Claude Code and direct --command / --path checks."""
 from __future__ import annotations
 
 import argparse
@@ -13,7 +13,9 @@ import sys
 
 SAFE_ENV_NAMES = {".env.example", ".env.sample", ".env.template", ".env.schema"}
 PATCH_PATH = re.compile(r"^\*\*\* (?:Add File|Delete File|Update File|Move to):\s*(.+)$", re.M)
-SHELLS = {"sh", "bash", "dash", "zsh", "ksh"}
+POSIX_SHELLS = {"sh", "bash", "dash", "zsh", "ksh"}
+PWSH_SHELLS = {"powershell", "pwsh"}
+EMBEDDED_ENV = re.compile(r"(?:^|[\s'\"/\\=(,:])(\.env(?:\.[A-Za-z0-9_.-]+)?)(?=$|[\s'\"/\\),;:])", re.I)
 
 
 def protected(path: str) -> bool:
@@ -42,22 +44,29 @@ def flags(args: list[str]) -> set[str]:
     return result
 
 
-def check_git(args: list[str]) -> str | None:
+def git_subcommand(args: list[str]) -> tuple[str, list[str]]:
     while args and args[0].startswith("-"):
         args = args[2:] if args[0] in {"-C", "-c", "--git-dir", "--work-tree", "--namespace"} else args[1:]
-    if not args:
+    return (args[0], args[1:]) if args else ("", [])
+
+
+def check_git(args: list[str]) -> str | None:
+    action, rest = git_subcommand(args)
+    if not action:
         return None
-    action, rest = args[0], args[1:]
     opts = flags(rest)
     if action == "reset" and "--hard" in opts:
         return "git reset --hard"
     if action == "clean" and opts & {"f", "--force"} and not opts & {"n", "--dry-run"}:
         return "git clean with force"
-    if action == "push" and (
-        opts & {"f", "--force", "--mirror", "--force-with-lease"}
-        or any(ref.startswith("+") for ref in rest)
-    ):
-        return "forced git push"
+    if action == "push":
+        if (
+            opts & {"f", "--force", "--mirror", "--force-with-lease"}
+            or any(ref.startswith("+") for ref in rest)
+        ):
+            return "forced git push"
+        if not (opts & {"n", "--dry-run"}):
+            return "git push without explicit user execution"
     if action in {"checkout", "restore"} and any(path in {".", "./"} for path in rest):
         return f"git {action} ."
     return None
@@ -65,7 +74,7 @@ def check_git(args: list[str]) -> str | None:
 
 def executable(words: list[str]) -> tuple[str, list[str]]:
     for i, word in enumerate(words):
-        name = os.path.basename(word)
+        name = os.path.basename(word.replace("\\", "/"))
         if name not in {"sudo", "env", "command", "exec", "nohup"} and not (
             word.startswith("-") or re.match(r"\w+=", word)
         ):
@@ -74,26 +83,54 @@ def executable(words: list[str]) -> tuple[str, list[str]]:
 
 
 def check_invocation(name: str, args: list[str], remote_pipe: bool, root: Path) -> str | None:
+    low = name.lower().removesuffix(".exe")
     opts = flags(args)
-    if name == "rm" and opts & {"r", "R", "--recursive"}:
+    if low == "rm" and opts & {"r", "R", "--recursive"}:
         return "recursive rm"
-    if name == "git":
-        return check_git(args)
-    if name == "chmod" and opts & {"R", "--recursive"} and {"777", "0777"}.intersection(args):
+    if low in {"remove-item", "ri", "del", "erase"} and any(
+        a.lower() in {"-r", "/s"} or a.lower().startswith("-rec") for a in args
+    ):
+        return "recursive Remove-Item"
+    if low in {"rmdir", "rd"} and any(
+        a.lower() in {"/s", "-r"} or a.lower().startswith("-rec") for a in args
+    ):
+        return "recursive rmdir"
+    if low == "git":
+        if reason := check_git(args):
+            return reason
+    if low == "chmod" and opts & {"R", "--recursive"} and {"777", "0777"}.intersection(args):
         return "recursive chmod 777"
-    if name in {"tee", "touch", "mkdir", "cp", "mv"}:
-        destinations = args[-1:] if name in {"cp", "mv"} else args
+    if low in {"tee", "touch", "mkdir", "cp", "mv"}:
+        destinations = args[-1:] if low in {"cp", "mv"} else args
         for path in destinations:
             if not path.startswith("-") and path != "/dev/null":
                 if reason := check_path(path, root):
                     return reason
-    if name in SHELLS:
+    if low in POSIX_SHELLS:
         if remote_pipe:
             return "piping a remote script into a shell"
         for i, arg in enumerate(args[:-1]):
             if re.fullmatch(r"-\w*c\w*", arg):
                 return inspect_command(args[i + 1], root)
-    if name not in {"echo", "printf"} and re.search(r"\bDROP\s+(DATABASE|TABLE)\b", " ".join([name, *args]), re.I):
+    if low in PWSH_SHELLS:
+        if remote_pipe or any(a.lower().startswith("-enc") for a in args):
+            return "piped or encoded PowerShell execution"
+        for i, arg in enumerate(args[:-1]):
+            if arg.lower() in {"-c", "-command"}:
+                if reason := inspect_command(args[i + 1], root):
+                    return reason
+    if low == "cmd":
+        for i, arg in enumerate(args[:-1]):
+            if arg.lower() in {"/c", "/k"}:
+                if reason := inspect_command(args[i + 1], root):
+                    return reason
+    is_git_commit = low == "git" and git_subcommand(args)[0] == "commit"
+    if low not in {"echo", "printf"} and not is_git_commit:
+        for arg in args:
+            for match in EMBEDDED_ENV.finditer(arg):
+                if protected(match.group(1)):
+                    return "Blocked inline access to a protected .env file."
+    if low not in {"echo", "printf"} and re.search(r"\bDROP\s+(DATABASE|TABLE)\b", " ".join([name, *args]), re.I):
         return "destructive SQL DROP"
     return None
 
@@ -111,7 +148,7 @@ def inspect_command(command: str, root: Path) -> str | None:
             name, args = executable(words)
             if reason := check_invocation(name, args, remote_pipe, root):
                 return reason
-            remote_pipe = name in {"curl", "wget"} and token.strip() in {"|", "|&"}
+            remote_pipe = name.lower().removesuffix(".exe") in {"curl", "wget", "iwr", "irm", "invoke-webrequest", "invoke-restmethod"} and token.strip() in {"|", "|&"}
             words = []
             redirect = False
         elif token in {">", ">>", ">|", "&>", "&>>"}:

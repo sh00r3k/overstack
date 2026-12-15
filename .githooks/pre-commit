@@ -18,7 +18,19 @@ for status, path in zip(fields, fields, strict=True):
     if status != b"D" and name not in safe and (name == b".env" or name.startswith(b".env.")):
         sys.exit("[pre-commit] BLOCKED: refusing to commit a secret environment file.")
 
-secret = re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-[A-Za-z0-9_-]{24,}|ghp_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}")
+secret = re.compile(
+    rb"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"
+    rb"|sk-[A-Za-z0-9_-]{24,}"
+    rb"|(?:sk|rk)_live_[A-Za-z0-9]{20,}"
+    rb"|gh[pousr]_[A-Za-z0-9]{30,}"
+    rb"|github_pat_[A-Za-z0-9_]{50,}"
+    rb"|glpat-[A-Za-z0-9_-]{20,}"
+    rb"|xox[baprs]-[A-Za-z0-9-]{20,}"
+    rb"|AKIA[0-9A-Z]{16}"
+    rb"|AIza[0-9A-Za-z_-]{35}"
+    rb"|\b[0-9]{8,12}:AA[A-Za-z0-9_-]{32,36}\b"
+    rb"|(?:NEXT_PUBLIC|VITE|PUBLIC|REACT_APP|NUXT_PUBLIC)_[A-Z0-9_]*(?:SERVICE_ROLE|SECRET|PRIVATE_KEY)\s*=\s*['\"]?[A-Za-z0-9._-]{12,}"
+)
 # Only inspect added lines inside hunks, including content that starts with '++'.
 in_hunk = False
 for line in staged("--no-color", "--no-ext-diff", "--no-textconv", "-U0").split(b"\n"):

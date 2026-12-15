@@ -9,7 +9,15 @@
       "Edit(./.env)",
       "Edit(./.env.*)",
       "Edit(**/.env)",
-      "Edit(**/.env.*)"
+      "Edit(**/.env.*)",
+      "Bash(git push)",
+      "Bash(git push *)",
+      "Bash(git reset --hard*)",
+      "Bash(rm -rf *)",
+      "Bash(cat .env)",
+      "Bash(cat */.env)",
+      "Bash(cat .env.local*)",
+      "Bash(cat .env.prod*)"
     ]
   }
 }
