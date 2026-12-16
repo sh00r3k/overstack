@@ -22,6 +22,7 @@ EXPECTED_TOOLS = (
     ".harness/loop.py",
     ".harness/stop.py",
     ".harness/doctor.py",
+    ".harness/profile.py",
     ".harness/cross_review.py",
     ".githooks/pre-commit",
     ".githooks/pre-push",
