@@ -113,6 +113,8 @@ def parse_event(payload: dict) -> tuple[str, int, str]:
         error = payload.get("error")
         return f"{call.get('name')} {cmd}", int(bool(error)), str(error)
 
+    if payload.get("hook_event_name") == "PostToolUseFailure":
+        payload = {**payload, "is_error": True, "tool_response": str(payload.get("error", ""))}
     inputs = payload.get("tool_input") or {}
     cmd = inputs.get("command") if isinstance(inputs, dict) else inputs
     cmd = str(cmd or payload.get("tool_name") or "tool")
@@ -175,7 +177,10 @@ def main() -> int:
         result.update(status="loop_detected", systemMessage=advice)
         context = {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": advice}}
 
-    print(json.dumps({} if agy else context if codex else result))
+    if payload.get("hook_event_name") == "PostToolUseFailure":
+        print(json.dumps({"systemMessage": result["systemMessage"]} if context else {}))
+    else:
+        print(json.dumps({} if agy else context if codex else result))
     return 2 if args.strict and context and not (agy or codex) else 0
 
 

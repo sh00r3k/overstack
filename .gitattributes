@@ -1,0 +1,2 @@
+.harness/run.sh text eol=lf
+.githooks/pre-* text eol=lf

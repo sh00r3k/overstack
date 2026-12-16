@@ -1,9 +1,8 @@
 #!/usr/bin/env sh
 set -eu
-PY_BIN=python3
-command -v python3 >/dev/null 2>&1 || PY_BIN=python
+runner="$(git rev-parse --show-toplevel)/.harness/run.sh"
 
-"$PY_BIN" -ISB - <<'PY'
+sh "$runner" - <<'PY'
 import re
 import subprocess
 import sys
@@ -42,4 +41,4 @@ for line in staged("--no-color", "--no-ext-diff", "--no-textconv", "-U0").split(
         sys.exit("[pre-commit] BLOCKED: high-confidence secret literal detected in staged diff.")
 PY
 
-exec "$PY_BIN" -ISB "$(git rev-parse --show-toplevel)/.githooks/test_delta.py" --staged
+exec sh "$runner" "$(git rev-parse --show-toplevel)/.githooks/test_delta.py" --staged

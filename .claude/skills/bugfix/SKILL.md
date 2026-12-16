@@ -7,6 +7,8 @@ description: Fix a bug or regression with surgical blast radius — reproduce fi
 
 Use this workflow for non-trivial bugs, regressions, edge-case failures, or repairs in dirty working trees where broad refactoring causes collateral damage.
 
+On Windows use `python` or `py -3` instead of `python3` for every command.
+
 ## Pre-Check & Reproduction
 
 1. Snapshot pre-existing work before touching code so uncommitted WIP stays intact byte-for-byte:

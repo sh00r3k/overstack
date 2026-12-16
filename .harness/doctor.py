@@ -14,6 +14,7 @@ import subprocess
 import sys
 
 EXPECTED_TOOLS = (
+    ".harness/run.sh",
     ".harness/worktree.py",
     ".harness/brief.py",
     ".harness/changed.py",
@@ -27,6 +28,33 @@ EXPECTED_TOOLS = (
     ".githooks/test_delta.py",
 )
 EXPECTED_SKILLS = ("checkpoint", "bugfix", "cross-review")
+
+
+def check_bindings(path: Path) -> tuple[str, str]:
+    """Inspect declarations without executing project commands or granting trust."""
+    try:
+        source = path.read_text(encoding="utf-8")
+        if path.suffix == ".toml":
+            try:
+                import tomllib
+            except ImportError:
+                return "warn", "Codex config validation requires Python 3.11+."
+            hooks = tomllib.loads(source)["hooks"]
+        else:
+            hooks = json.loads(source)["harness" if path.name == "hooks.json" else "hooks"]
+        expected = {"PreToolUse": "guard", "PostToolUse": "loop", "Stop": "stop"}
+        if path.name == "settings.json":
+            expected["PostToolUseFailure"] = "loop"
+        for event, tool in expected.items():
+            command = f'git -c "alias.overstack=!sh .harness/run.sh" overstack .harness/{tool}.py'
+            if not any(
+                handler.get("type") == "command" and handler.get("command") == command
+                for group in hooks[event] for handler in group.get("hooks", [group])
+            ):
+                return "fail", f"Missing Overstack {event} command in {path.name}."
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        return "fail", f"Invalid hook config {path.name}: {exc}"
+    return "ok", "Hook commands configured. Verify trust and activation in the client."
 
 
 def detect_clis() -> list[str]:
@@ -69,6 +97,8 @@ def inspect_workspace(root: Path, strict: bool) -> tuple[list[dict[str, str]], b
     codex_cfg = root / ".codex" / "config.toml"
     opencode_cfg = root / "opencode.json"
     agy_hooks = root / ".agents" / "hooks.json"
+    for client, path in (("codex", codex_cfg), ("claude", claude_cfg), ("agy", agy_hooks)):
+        record(client + "_hooks", *check_bindings(path))
     if all(p.is_file() for p in (gitignore, codex_cfg, opencode_cfg, agy_hooks)):
         gi_text = gitignore.read_text(encoding="utf-8")
         if ".env" in gi_text and ".worktrees/" in gi_text:
