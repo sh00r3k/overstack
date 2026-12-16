@@ -39,6 +39,11 @@ for line in staged("--no-color", "--no-ext-diff", "--no-textconv", "-U0").split(
         in_hunk = True
     elif in_hunk and line.startswith(b"+") and secret.search(line[1:]):
         sys.exit("[pre-commit] BLOCKED: high-confidence secret literal detected in staged diff.")
-PY
 
-exec sh "$runner" "$(git rev-parse --show-toplevel)/.githooks/test_delta.py" --staged
+from pathlib import Path
+root = Path.cwd()
+sys.path.insert(0, str(root / ".harness"))
+from components import load
+if load(root)["git"]["test_delta"]:
+    sys.exit(subprocess.call([sys.executable, "-ISB", "-X", "utf8", ".githooks/test_delta.py", "--staged"]))
+PY

@@ -26,4 +26,4 @@ On Windows use `python` or `py -3` instead of `python3` for every command.
 1. Run targeted tests (via `python3 .harness/brief.py <test-cmd>` when `.harness/brief.py` is present) plus incremental lint on changed files (`python3 .harness/changed.py --auto` if available).
 2. Enforce the blast-radius gate before handoff:
    - `git diff --numstat HEAD`
-   - `python3 .harness/stop.py --max-prod-files 3 --max-prod-loc 80` (when `.harness/stop.py` is present)
+   - `python3 .harness/stop.py --max-prod-files 3 --max-prod-loc 80` (when `.harness/stop.py` is present and `tools.diff_budget` is enabled)

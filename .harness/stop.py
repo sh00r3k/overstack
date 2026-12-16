@@ -244,13 +244,22 @@ def main(argv: list[str] | None = None) -> int:
     cwd = Path(payload.get("cwd") or args.cwd).resolve()
     blockers: list[str] = []
     branch, dirty, leaks, has_checkpoint = inspect_git(cwd, blockers)
-    streak = load_state(state_paths(cwd, loop_file(payload)))["streak"]
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from components import load
+    try:
+        tools = load(Path(__file__).resolve().parents[1])["tools"]
+    except (OSError, ValueError) as exc:
+        blockers.append(f"Invalid Overstack config: {exc}")
+        tools = {"loop": True, "diff_budget": True}
+    streak = load_state(state_paths(cwd, loop_file(payload)))["streak"] if tools["loop"] else 0
     if streak >= 3:
         blockers.append(f"Unresolved {streak}x failure loop in {loop_file(payload)}")
 
-    max_files, max_loc = resolve_diff_budget(cwd, _pos_int(args.max_prod_files), _pos_int(args.max_prod_loc))
-    if budget_err := check_diff_budget(cwd, max_files, max_loc):
-        blockers.append(budget_err)
+    if tools["diff_budget"]:
+        max_files, max_loc = resolve_diff_budget(cwd, _pos_int(args.max_prod_files), _pos_int(args.max_prod_loc))
+        if budget_err := check_diff_budget(cwd, max_files, max_loc):
+            blockers.append(budget_err)
 
     agent = "antigravity" if agy else "codex" if codex else detect_agent()
     bridge = "harness-status.json"

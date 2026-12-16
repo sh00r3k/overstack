@@ -8,6 +8,12 @@ esac
 for bin in $candidates; do
     command -v "$bin" >/dev/null 2>&1 || continue
     if "$bin" -ISB -c 'import sys; sys.exit(sys.version_info < (3, 10))' </dev/null 2>/dev/null; then
+        if [ "$#" -eq 1 ]; then
+            case "$1" in
+                .harness/guard.py|.harness/loop.py|.harness/stop.py)
+                    set -- .harness/components.py "$1" ;;
+            esac
+        fi
         exec "$bin" -ISB -X utf8 "$@"
     fi
 done

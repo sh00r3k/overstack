@@ -11,15 +11,15 @@ On Windows use `python` or `py -3` instead of `python3` for every command.
 
 ## Pre-Check
 
-1. Confirm local tests and linters pass first (`python3 .harness/brief.py pytest -q` or `npm test`).
+1. Confirm local tests and linters pass first (use `.harness/brief.py` only when enabled).
 2. Inspect branch state and diff scope:
    - `git status --short --branch`
    - `git diff --stat <base>...HEAD`
 
 ## Procedure
 
-1. Select the project runner or global `~/.harness/cross_review.py` and preview routing offline:
-   - If the project runner is missing, substitute the absolute path to the global runner below.
+1. Check that `tools.cross_review` is enabled and preview the project runner offline:
+   - If disabled or missing, stop and report the unavailable reviewer.
    - `python3 .harness/cross_review.py --base "<base>" --criteria "<acceptance criteria>" --dry-run`
    - Confirm `author=<current> -> reviewer=<different>` and line-numbered hunks cover all intended code files.
 2. Execute the independent Read-Only review via the second agent CLI (`Codex --sandbox read-only`, `Antigravity`, `OpenCode --agent plan`, or `Claude Code --restricted --permission-mode plan`):
