@@ -2,7 +2,7 @@
 
 - Eliminate ambiguity before coding: inspect the project and constraints first, then ask concise questions on every unstated requirement or design fork instead of guessing.
 - For multi-step or risky work, align on a short plan (`Plan Mode`), slice features into single-session vertical steps (resuming or saving `.git/agent-checkpoint.md`), and isolate drafts in a `git worktree` (`.worktrees/<task>`).
-- Write minimal, surgical code: reuse what works, avoid speculative abstractions or excuse comments, and keep unrelated behavior and uncommitted edits intact.
+- Write minimal, surgical code: reuse what works, avoid speculative abstractions or any comments, and keep unrelated behavior and uncommitted edits intact.
 - Once the contract is clear, execute reversible steps directly; if the same failure repeats, stop and change the hypothesis or route.
 - Get explicit consent before adding third-party packages, spending money, publishing, pushing to remotes, scheduling work or destroying data.
 - Verify uncertain library APIs and external facts against primary docs and installed versions; cite sources instead of guessing.
