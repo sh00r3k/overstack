@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import os
 from pathlib import Path
 import re
@@ -30,6 +31,9 @@ INJECTION_RE = re.compile(
 SAFE_SKILL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 BINARY_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".woff", ".woff2", ".ttf", ".otf", ".pyc", ".zip"}
 CODE_SUFFIXES = {".py", ".sh", ".bash", ".zsh", ".js", ".cjs", ".mjs", ".ts", ".mts", ".ps1", ".rb"}
+PASSIVE_DIRS = {"references", "rules", "examples", "templates", "assets", "docs", "tests", "test", "__tests__"}
+PY_NET_MODULES = {"urllib.request", "requests", "httpx", "aiohttp", "socket", "http.client", "ftplib", "smtplib"}
+CLIENT_AGENTS = {"codex": "codex", "claude": "claude-code", "opencode": "opencode", "antigravity": "gemini-cli"}
 
 
 def validate_skill_name(name: str) -> str:
@@ -51,7 +55,52 @@ def parse_frontmatter(skill_md: Path) -> tuple[str, str]:
     return name, desc
 
 
-PASSIVE_DIRS = {"references", "rules", "examples", "templates", "assets", "docs"}
+def audit_python_ast(text: str, rel: Path) -> list[str]:
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return [
+            f"[NET] outbound network call in {rel}:{i}"
+            for i, line in enumerate(text.splitlines(), 1)
+            if NETWORK_RE.search(line)
+        ] + [
+            f"[SEC] secret or dynamic exec access in {rel}:{i}"
+            for i, line in enumerate(text.splitlines(), 1)
+            if SECRET_RE.search(line)
+        ]
+    findings: list[str] = []
+    for node in ast.walk(tree):
+        lineno = getattr(node, "lineno", 1)
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name in PY_NET_MODULES or alias.name.startswith("urllib.request"):
+                    findings.append(f"[NET] network import {alias.name} in {rel}:{lineno}")
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            mod = node.module
+            names = {a.name for a in node.names}
+            if mod in PY_NET_MODULES or (mod == "urllib" and "request" in names):
+                findings.append(f"[NET] network import {mod} in {rel}:{lineno}")
+        elif isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name) and node.func.id in {"eval", "exec"}:
+                findings.append(f"[SEC] dynamic {node.func.id}() in {rel}:{lineno}")
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            val = node.value
+            if SECRET_RE.search(val):
+                findings.append(f"[SEC] sensitive secret reference in {rel}:{lineno}")
+            elif re.search(r"\b(?:curl|wget|Invoke-WebRequest)\b", val, re.I):
+                findings.append(f"[NET] shell network command in {rel}:{lineno}")
+    return findings
+
+
+def is_passive_path(rel: Path) -> bool:
+    parts_low = [p.lower() for p in rel.parts[:-1]]
+    if any(p in PASSIVE_DIRS for p in parts_low):
+        return True
+    name_low = rel.name.lower()
+    return (
+        name_low.startswith("test_")
+        or name_low.endswith(("_test.py", ".test.js", ".test.ts", ".spec.js", ".spec.ts"))
+    )
 
 
 def audit_skill_dir(skill_dir: Path) -> tuple[int, list[str]]:
@@ -68,16 +117,20 @@ def audit_skill_dir(skill_dir: Path) -> tuple[int, list[str]]:
         if not path.is_file() or path.suffix.lower() in BINARY_SUFFIXES:
             continue
         rel = path.relative_to(skill_dir)
-        passive = bool(rel.parts[:-1]) and rel.parts[0].lower() in PASSIVE_DIRS
+        passive = is_passive_path(rel)
         text = path.read_text(encoding="utf-8", errors="replace")
         for lineno, line in enumerate(text.splitlines(), 1):
             if INJECTION_RE.search(line):
                 findings.append(f"[HIGH] prompt-injection pattern in {rel}:{lineno}")
-            if not passive and path.suffix.lower() in CODE_SUFFIXES:
-                if NETWORK_RE.search(line):
-                    findings.append(f"[NET] outbound network call in {rel}:{lineno}")
-                if SECRET_RE.search(line):
-                    findings.append(f"[SEC] secret or dynamic exec access in {rel}:{lineno}")
+        if not passive and path.suffix.lower() in CODE_SUFFIXES:
+            if path.suffix.lower() == ".py":
+                findings.extend(audit_python_ast(text, rel))
+            else:
+                for lineno, line in enumerate(text.splitlines(), 1):
+                    if NETWORK_RE.search(line):
+                        findings.append(f"[NET] outbound network call in {rel}:{lineno}")
+                    if SECRET_RE.search(line):
+                        findings.append(f"[SEC] secret or dynamic exec access in {rel}:{lineno}")
     return tokens, findings
 
 
@@ -175,6 +228,13 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.action == "add":
         cmd = ["add", args.package, "--skill", args.skill, "--audit", "--no-telemetry", "--no-gitignore", "-y"]
+        if (root / CONFIG).is_file():
+            try:
+                agents = [CLIENT_AGENTS[c] for c in load(root)["clients"] if c in CLIENT_AGENTS]
+                if agents:
+                    cmd.extend(["-a", *agents])
+            except ValueError:
+                pass
         cmd.append("-g" if is_global else "-p")
         if args.copy:
             cmd.append("--copy")
