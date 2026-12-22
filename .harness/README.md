@@ -42,6 +42,19 @@ Disabling Stop also disables `diff_budget`. Disabling `pre_commit` disables `tes
 
 For manual changes, edit `.harness/config.json` and run `python3 .harness/manage.py apply`. Use all the boolean keys and keep dependencies consistent. The manager runs Doctor after changes.
 
+## Third-party skills (`npx skills`)
+
+`skills.py` wraps `npx skills` (`skills.sh`) with targeted selection, local script auditing and `.claude/skills` synchronization (requires Node.js LTS):
+
+```sh
+python3 .harness/skills.py list nextlevelbuilder/ui-ux-pro-max-skill
+python3 .harness/skills.py add nextlevelbuilder/ui-ux-pro-max-skill --skill ui-ux-pro-max -g
+python3 .harness/skills.py audit
+python3 .harness/skills.py disable ui-ux-pro-max -g
+```
+
+Guard blocks blind `--all`, wildcard `--skill '*'` and `--bypass-audit` installs. Flagged skills with outbound network calls, secret reads or prompt-injection overrides are automatically quarantined as `<name>.disabled`.
+
 ## Diagnostics
 
 Doctor reports `OFF` for disabled components and `N/A` for omitted ones. Both are excluded from the score. A missing enabled file fails. Missing Git activation is a warning unless you pass `--strict`. Use `python3 .harness/doctor.py --strict --json` for an uncached report.

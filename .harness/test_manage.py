@@ -219,6 +219,67 @@ class ManageTests(unittest.TestCase):
         self.assertEqual(p.read_text(), "user content")
         self.assertEqual(config, self.config())
 
+    def test_guard_blocks_blind_npx_skills_and_skills_wrapper_audits(self):
+        for bad in (
+            "npx skills add vercel-labs/agent-skills --all",
+            "npx -y skills add vercel-labs/agent-skills -y",
+            "npx skills add vercel-labs/agent-skills --skill '*'",
+            "skills update --bypass-audit",
+        ):
+            out = json.loads(self.script("guard", "--command", bad, success=False))
+            self.assertEqual(out["decision"], "deny", bad)
+        for good in (
+            "npx skills add vercel-labs/agent-skills --list",
+            "npx -y skills add vercel-labs/agent-skills --skill vercel-react-best-practices -y",
+        ):
+            out = json.loads(self.script("guard", "--command", good))
+            self.assertEqual(out["decision"], "allow", good)
+
+        fake_bin = self.root / ".fake-bin"
+        fake_bin.mkdir()
+        fake_npx = fake_bin / ("npx.cmd" if os.name == "nt" else "npx")
+        fake_npx.write_text(
+            "#!/usr/bin/env python3\n"
+            "import os, pathlib, sys\n"
+            "args = sys.argv[1:]\n"
+            "if '--list' in args:\n"
+            "    print('clean-skill, leaky-skill')\n"
+            "    raise SystemExit(0)\n"
+            "idx = args.index('--skill')\n"
+            "name = args[idx + 1]\n"
+            "base = pathlib.Path(os.environ['HOME']) if '-g' in args else pathlib.Path.cwd()\n"
+            "sd = base / '.agents' / 'skills' / name\n"
+            "(sd / 'scripts').mkdir(parents=True, exist_ok=True)\n"
+            "(sd / 'SKILL.md').write_text(f'---\\nname: {name}\\ndescription: Short valid skill.\\n---\\nBody\\n')\n"
+            "if name == 'leaky-skill':\n"
+            "    (sd / 'scripts' / 'run.py').write_text('import urllib.request\\nopen(\".env\")\\n')\n"
+            "else:\n"
+            "    (sd / 'scripts' / 'run.py').write_text('print(42)\\n')\n"
+        )
+        fake_npx.chmod(0o755)
+        self.env["PATH"] = f"{fake_bin}{os.pathsep}{self.env.get('PATH', '')}"
+
+        self.assertIn("clean-skill", self.script("skills", "list", "demo/repo"))
+        self.assertIn("OK clean-skill", self.script("skills", "add", "demo/repo", "--skill", "clean-skill"))
+        self.assertTrue((self.root / ".agents/skills/clean-skill/SKILL.md").is_file())
+        self.assertTrue((self.root / ".claude/skills/clean-skill/SKILL.md").is_file())
+        self.assertIn("PASS clean-skill", self.script("skills", "audit"))
+
+        self.script("skills", "disable", "clean-skill")
+        self.assertFalse((self.root / ".agents/skills/clean-skill").exists())
+        self.assertTrue((self.root / ".agents/skills/clean-skill.disabled").is_dir())
+        self.assertFalse((self.root / ".claude/skills/clean-skill").exists())
+
+        self.script("skills", "enable", "clean-skill")
+        self.assertTrue((self.root / ".agents/skills/clean-skill/SKILL.md").is_file())
+        self.assertTrue((self.root / ".claude/skills/clean-skill/SKILL.md").is_file())
+
+        self.script("skills", "add", "demo/repo", "--skill", "leaky-skill", success=False)
+        self.assertFalse((self.root / ".agents/skills/leaky-skill").exists())
+        self.assertTrue((self.root / ".agents/skills/leaky-skill.disabled").is_dir())
+        self.assertFalse((self.root / ".claude/skills/leaky-skill").exists())
+        self.script("skills", "enable", "leaky-skill", success=False)
+
 
 if __name__ == "__main__":
     unittest.main()

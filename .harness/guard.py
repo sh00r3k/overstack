@@ -82,9 +82,39 @@ def executable(words: list[str]) -> tuple[str, list[str]]:
     return "", []
 
 
-def check_invocation(name: str, args: list[str], remote_pipe: bool, root: Path) -> str | None:
-    low = name.lower().removesuffix(".exe")
+def check_skills_cli(args: list[str]) -> str | None:
     opts = flags(args)
+    if "--bypass-audit" in opts:
+        return "npx skills --bypass-audit"
+    if "--all" in opts:
+        return "blind npx skills --all (inspect with --list, then install one named --skill)"
+    for i, arg in enumerate(args):
+        val = None
+        if arg in {"-s", "--skill"} and i + 1 < len(args):
+            val = args[i + 1]
+        elif arg.startswith("--skill="):
+            val = arg.split("=", 1)[1]
+        if val is not None and any(ch in val for ch in "*?["):
+            return "wildcard npx skills --skill (install one named skill at a time)"
+    sub = next((a for a in args if not a.startswith("-")), "")
+    if sub in {"add", "a", "install", "i"} and (opts & {"y", "--yes"}) and not (opts & {"l", "--list", "s", "--skill"}):
+        return "unscoped npx skills add -y without --skill (inspect with --list first)"
+    return None
+
+
+def check_invocation(name: str, args: list[str], remote_pipe: bool, root: Path) -> str | None:
+    low = name.lower().removesuffix(".exe").removesuffix(".cmd")
+    opts = flags(args)
+    if low == "skills":
+        if reason := check_skills_cli(args):
+            return reason
+    if low in {"npx", "pnpx", "bunx"}:
+        rest = list(args)
+        while rest and rest[0].startswith("-"):
+            rest = rest[2:] if rest[0] in {"-p", "--package", "-c", "--call"} else rest[1:]
+        if rest and os.path.basename(rest[0]).split("@", 1)[0].lower() == "skills":
+            if reason := check_skills_cli(rest[1:]):
+                return reason
     if low == "rm" and opts & {"r", "R", "--recursive"}:
         return "recursive rm"
     if low in {"remove-item", "ri", "del", "erase"} and any(

@@ -13,7 +13,7 @@ if __name__ == "__main__":
 from bindings import PATHS, unique_keys
 
 CONFIG = ".harness/config.json"
-CORE = ("run.sh", "manage.py", "doctor.py", "components.py", "bindings.py", "config.json")
+CORE = ("run.sh", "manage.py", "doctor.py", "skills.py", "components.py", "bindings.py", "config.json")
 HOOKS = ("guard", "loop", "stop")
 TOOLS = (*HOOKS, "brief", "changed", "worktree", "cross_review", "diff_budget")
 GIT = {"pre_commit": "pre-commit", "pre_push": "pre-push", "test_delta": "test_delta.py"}
