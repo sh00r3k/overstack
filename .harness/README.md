@@ -22,8 +22,8 @@ Git hook activation is local to the repository and normally shared by its linked
 | Profile | Enabled |
 | --- | --- |
 | `lite` | Guard, Brief, pre-commit secret checks and pre-push history checks |
-| `standard` | Lite plus Loop, Stop, Changed, Worktree, Checkpoint and Bugfix |
-| `full` (default) | Standard plus test delta, diff budget support and independent cross-review |
+| `standard` | Lite plus Loop, Stop, Changed and Worktree |
+| `full` (default) | Standard plus test delta, diff budget support and independent cross-review (`cross_review.py`) |
 
 Doctor and the manager are always available. Switching profiles preserves the client list. Use `python3 .harness/manage.py clients codex claude antigravity opencode` with the names you want. Unselected clients lose their Overstack hook registrations. Their other settings remain in place. OpenCode uses permission settings only.
 
@@ -38,7 +38,7 @@ python3 .harness/manage.py profile full
 
 Disabling a file parks it next to the original with a `.disabled` suffix. The manager updates client registrations and skill files. You can omit the parked files when distributing a smaller kit. To enable a removed file again, restore the matching version from the template first. The manager never downloads code. It refuses to overwrite colliding files or remove a customized Codex hook block.
 
-Disabling Stop also disables `diff_budget`. Disabling `pre_commit` disables `test_delta`. Enabling either dependent check restores its parent. The `cross_review` tool toggles its `cross-review` skill with it. A live review requires a separate invocation and can consume model quota. When budget support is on, set positive limits in `.harness/budget.json` such as `{"max_prod_files":3,"max_prod_loc":100}`. No numerical limits are imposed by default.
+Disabling Stop also disables `diff_budget`. Disabling `pre_commit` disables `test_delta`. Enabling either dependent check restores its parent. Run `python3 .harness/cross_review.py --base main --criteria "..."` for an independent second-agent review; a live review requires a separate invocation and can consume model quota. When budget support is on, set positive limits in `.harness/budget.json` such as `{"max_prod_files":3,"max_prod_loc":100}`. No numerical limits are imposed by default.
 
 For manual changes, edit `.harness/config.json` and run `python3 .harness/manage.py apply`. Use all the boolean keys and keep dependencies consistent. The manager runs Doctor after changes.
 

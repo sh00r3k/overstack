@@ -21,7 +21,8 @@ class ManageTests(unittest.TestCase):
         self.env.update(HOME=temp.name, TMPDIR=temp.name, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
         source = Path(__file__).resolve().parents[1]
         for name in (".harness", ".githooks", ".agents/skills", ".claude/skills"):
-            shutil.copytree(source / name, self.root / name)
+            if (source / name).is_dir():
+                shutil.copytree(source / name, self.root / name)
         for name in ("AGENTS.md", "CLAUDE.md", ".gitignore", ".codex/config.toml",
                      ".agents/hooks.json", ".claude/settings.json", "opencode.json"):
             (self.root / name).parent.mkdir(exist_ok=True)
@@ -81,11 +82,16 @@ class ManageTests(unittest.TestCase):
                     profile == "standard" and name not in ("cross_review", "diff_budget"))
                 self.assertIs(config["tools"][name], enabled, (profile, name))
             self.assertIs(config["git"]["test_delta"], profile == "full")
-            self.assertEqual("checkpoint" in config["skills"], profile != "lite")
-            for folder in (".agents", ".claude"):
-                skill = self.root / folder / "skills/cross-review/SKILL.md"
-                self.assertEqual(skill.is_file(), profile == "full")
-                self.assertEqual(skill.with_suffix(".md.disabled").is_file(), profile != "full")
+            self.assertEqual(config["skills"], [])
+            self.assertEqual(
+                (self.root / ".harness/cross_review.py").is_file(),
+                profile == "full",
+            )
+            self.assertEqual(
+                (self.root / ".harness/cross_review.py.disabled").is_file(),
+                profile != "full",
+            )
+            self.assertEqual(list((self.root / ".agents").glob("skills/*/SKILL.md")), [])
             self.doctor()
 
     def test_only_selected_clients_required(self):
@@ -193,7 +199,7 @@ class ManageTests(unittest.TestCase):
         (self.root / "opencode.json").write_text("{}\n")
         self.assertIn("Diff budget", self.script("stop", "--max-prod-loc", "1", success=False))
         self.manage("disable", "diff_budget", "cross_review", "pre_commit")
-        self.assertNotIn("cross-review", self.config()["skills"])
+        self.assertFalse((self.root / ".harness/cross_review.py").exists())
         self.assertFalse(self.config()["git"]["test_delta"])
         self.assertFalse((self.root / ".githooks/pre-commit").exists())
         self.script("stop", "--max-prod-loc", "1")
@@ -201,7 +207,7 @@ class ManageTests(unittest.TestCase):
         self.manage("enable", "diff_budget", "test_delta", "cross_review")
         self.assertTrue(self.config()["tools"]["stop"])
         self.assertTrue(self.config()["git"]["pre_commit"])
-        self.assertIn("cross-review", self.config()["skills"])
+        self.assertTrue((self.root / ".harness/cross_review.py").is_file())
         self.doctor()
 
     def test_apply_and_conflicting_files(self):

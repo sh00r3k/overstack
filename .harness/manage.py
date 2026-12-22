@@ -29,8 +29,6 @@ def select(config: dict, args: argparse.Namespace) -> None:
                 active.add(name)
                 if name in DEPENDENCIES:
                     active.add(DEPENDENCIES[name])
-                if name == "cross_review":
-                    active.add("cross-review")
             else:
                 active.discard(name)
                 active.difference_update(child for child, parent in DEPENDENCIES.items() if parent == name)

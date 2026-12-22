@@ -17,12 +17,12 @@ CORE = ("run.sh", "manage.py", "doctor.py", "skills.py", "components.py", "bindi
 HOOKS = ("guard", "loop", "stop")
 TOOLS = (*HOOKS, "brief", "changed", "worktree", "cross_review", "diff_budget")
 GIT = {"pre_commit": "pre-commit", "pre_push": "pre-push", "test_delta": "test_delta.py"}
-SKILLS = ("checkpoint", "bugfix", "cross-review")
-DEPENDENCIES = {"diff_budget": "stop", "test_delta": "pre_commit", "cross-review": "cross_review"}
+SKILLS: tuple[str, ...] = ()
+DEPENDENCIES = {"diff_budget": "stop", "test_delta": "pre_commit"}
 PROFILES = {
     "lite": {"guard", "brief", "pre_commit", "pre_push"},
-    "standard": {"guard", "brief", "pre_commit", "pre_push", "loop", "stop", "changed", "worktree", "checkpoint", "bugfix"},
-    "full": set(TOOLS) | set(GIT) | set(SKILLS),
+    "standard": {"guard", "brief", "pre_commit", "pre_push", "loop", "stop", "changed", "worktree"},
+    "full": set(TOOLS) | set(GIT),
 }
 
 

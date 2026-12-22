@@ -15,5 +15,5 @@
     "pre_push": true,
     "test_delta": true
   },
-  "skills": ["checkpoint", "bugfix", "cross-review"]
+  "skills": []
 }
